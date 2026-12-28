@@ -15,7 +15,11 @@ module.exports = NodeHelper.create({
     this.items = []
     this.tempItems = []
     this.started = false
+    this.isScanning = false
     this.index = 0
+    this.lastPhotoId = null
+    this.scanTimer = null
+    this.broadcastTimer = null
   },
 
   initializeAfterLoading: function (config) {
@@ -27,21 +31,69 @@ module.exports = NodeHelper.create({
       return
     }
 
+    if (this.scanTimer) {
+      clearInterval(this.scanTimer)
+    }
+    if (this.broadcastTimer) {
+      clearInterval(this.broadcastTimer)
+      this.broadcastTimer = null
+    }
+
+    if (this.items.length > 0) {
+      this.startBroadcast()
+    } else {
+      this.started = false
+    }
+
     this.scanPhotos(config)
     this.scanTimer = setInterval(() => this.scanPhotos(config), this.config.scanInterval)
+  },
+
+  startBroadcast: function () {
+    if (this.broadcastTimer) {
+      clearInterval(this.broadcastTimer)
+    }
+    this.started = true
+    this.broadcast()
     this.broadcastTimer = setInterval(() => this.broadcast(), this.config.refreshInterval)
   },
 
   scanPhotos: function (config) {
+    if (this.isScanning) {
+      console.log(this.name + ' scan already in progress, skipping.')
+      return
+    }
+    this.isScanning = true
     this.tempItems = []
+    const isInitialFill = this.items.length === 0
     console.log(this.name + ' scanning photos...')
     const self = this
-    smugmugFetcher(config).then((items) => {
+    smugmugFetcher(config, (albumImages) => {
+        if (isInitialFill) {
+          self.addProgressiveItems(albumImages)
+        }
+    }).then((items) => {
         self.tempItems = items
+        self.isScanning = false
         self.finishedScan()
     }).catch((err) => {
+        self.isScanning = false
+        self.tempItems = []
         console.error(self.name + ' error scanning photos:', err)
     })
+  },
+
+  addProgressiveItems: function (batch) {
+    if (!batch || batch.length === 0) {
+      return
+    }
+    const played = this.items.slice(0, this.index)
+    const remaining = this.items.slice(this.index).concat(batch)
+    this.items = played.concat(this.sortItems(remaining))
+    console.log(this.name + ' progressive index updated :', this.items.length)
+    if (!this.started) {
+      this.startBroadcast()
+    }
   },
 
   socketNotificationReceived: function (notification, payload) {
@@ -53,35 +105,44 @@ module.exports = NodeHelper.create({
     }
   },
 
-  finishedScan: function () {
+  sortItems: function (items) {
+    const sorted = items.slice()
     switch(this.config.sort) {
       case 'time':
-        this.tempItems.sort((a, b) => {
+        sorted.sort((a, b) => {
           return b.creationTime - a.creationTime
         })
         break
       case 'reverse':
-        this.tempItems.sort((a, b) => {
+        sorted.sort((a, b) => {
           return a.creationTime - b.creationTime
         })
         break
       case 'random':
-        var currentIndex = this.tempItems.length, temporaryValue, randomIndex
+        var currentIndex = sorted.length, temporaryValue, randomIndex
         while (0 !== currentIndex) {
           randomIndex = Math.floor(Math.random() * currentIndex);
           currentIndex -= 1
-          temporaryValue = this.tempItems[currentIndex]
-          this.tempItems[currentIndex] = this.tempItems[randomIndex]
-          this.tempItems[randomIndex] = temporaryValue
+          temporaryValue = sorted[currentIndex]
+          sorted[currentIndex] = sorted[randomIndex]
+          sorted[randomIndex] = temporaryValue
         }
         break
     }
-    console.log(this.name + ' scan finished :', this.tempItems.length)
-    this.items = this.tempItems
-    this.tempItems= []
-    if (this.started == false) {
-      this.started = true
-      this.broadcast()
+    return sorted
+  },
+
+  finishedScan: function () {
+    const sorted = this.sortItems(this.tempItems)
+    console.log(this.name + ' scan finished :', sorted.length)
+    this.items = sorted
+    this.tempItems = []
+    this.index = 0
+    if (this.items.length > 1 && this.lastPhotoId && this.items[0].id === this.lastPhotoId) {
+      this.index = 1
+    }
+    if (!this.started && this.items.length > 0) {
+      this.startBroadcast()
     }
   },
 
@@ -98,6 +159,7 @@ module.exports = NodeHelper.create({
       this.index = 0
     }
     this.index++
+    this.lastPhotoId = photo.id
 
     var payload = {
       id: photo.id,

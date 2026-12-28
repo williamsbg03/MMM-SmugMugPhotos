@@ -4,6 +4,19 @@ const nodeFilters = 'start=1&_filter=Name,Type,HasChildren,Uri&_filteruri=Album&
 const nodeMaxCount = 999
 const imageMaxCount = 999
 
+const shuffle = (items) => {
+    const shuffled = items.slice()
+    let currentIndex = shuffled.length
+    while (currentIndex !== 0) {
+        const randomIndex = Math.floor(Math.random() * currentIndex)
+        currentIndex -= 1
+        const temporaryValue = shuffled[currentIndex]
+        shuffled[currentIndex] = shuffled[randomIndex]
+        shuffled[randomIndex] = temporaryValue
+    }
+    return shuffled
+}
+
 const findNode = async ({ nodeUri, nodeNames, oauth }) => {
     const children = await request({
         url: `${baseUrl}${nodeUri}!children?count=${nodeMaxCount}&${nodeFilters}`,
@@ -29,14 +42,15 @@ const findNode = async ({ nodeUri, nodeNames, oauth }) => {
     return matches
 }
 
-const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageSize }) => {
+const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageSize, onAlbumImages, randomize = false }) => {
     const children = await request({
         url: `${baseUrl}${nodeUri}!children?count=${nodeMaxCount}&${nodeFilters}`,
         oauth,
         json: true
     })
     const nodes = (children && children.Response && children.Response.Node) || []
-    const images = nodes.reduce(async (acc, data) => {
+    const orderedNodes = randomize ? shuffle(nodes) : nodes
+    const images = orderedNodes.reduce(async (acc, data) => {
         const accumulator = await acc
         if (nodeNamesBlacklist.includes(data.Name)) {
             console.log(`Excluding node: ${data.Name}`)
@@ -46,7 +60,8 @@ const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageS
             const images = await getImages({
                 albumUri: data.Uris.Album,
                 oauth,
-                imageSize
+                imageSize,
+                onAlbumImages
             })
             return Promise.resolve(accumulator.concat(images))
         } else if (data.HasChildren) {
@@ -54,7 +69,9 @@ const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageS
                 nodeUri: data.Uri,
                 nodeNamesBlacklist,
                 oauth,
-                imageSize
+                imageSize,
+                onAlbumImages,
+                randomize
             })
             return Promise.resolve(accumulator.concat(images))
         } else {
@@ -64,7 +81,7 @@ const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageS
     return images
 }
 
-const getImages = async ({ albumUri, oauth, imageSize }) => {
+const getImages = async ({ albumUri, oauth, imageSize, onAlbumImages }) => {
     const albumImages = await request({
         url: `${baseUrl}${albumUri}!images?count=${imageMaxCount}&start=1&_filter=ArchivedUri,IsVideo,Date,ImageKey,OriginalHeight,OriginalWidth&_filteruri`,
         oauth,
@@ -93,11 +110,14 @@ const getImages = async ({ albumUri, oauth, imageSize }) => {
             })
         }
     }, [])
+    if (onAlbumImages && images.length > 0) {
+        onAlbumImages(images)
+    }
     return images
 }
 
 
-const fetcher = async (config) => {
+const fetcher = async (config, onAlbumImages) => {
     console.log('Fetching smugmug images: ', new Date())
     const oauth = {
         consumer_key: config.apikey,
@@ -117,7 +137,10 @@ const fetcher = async (config) => {
         oauth
     })
 
-    const images = matchedNodes.reduce(async (acc, data) => {
+    const randomize = config.sort === 'random'
+    const orderedMatchedNodes = randomize ? shuffle(matchedNodes) : matchedNodes
+
+    const images = orderedMatchedNodes.reduce(async (acc, data) => {
         const accumulator = await acc
         let images = []
         if (data.Type === 'Album' && data.Uris && data.Uris.Album) {
@@ -125,14 +148,17 @@ const fetcher = async (config) => {
             images = await getImages({
                 albumUri: data.Uris.Album,
                 oauth,
-                imageSize: config.imageSize
+                imageSize: config.imageSize,
+                onAlbumImages
             })
         } else if (data.HasChildren) {
             images = await findAlbumImages({
                 nodeUri: data.Uri,
                 nodeNamesBlacklist: config.nodeNamesBlacklist,
                 oauth,
-                imageSize: config.imageSize
+                imageSize: config.imageSize,
+                onAlbumImages,
+                randomize
             })
         }
         return Promise.resolve(accumulator.concat(images))
