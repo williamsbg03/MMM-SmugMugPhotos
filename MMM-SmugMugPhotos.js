@@ -27,6 +27,11 @@ Module.register('MMM-SmugMugPhotos', {
       this.div2 = this.createDiv('photo2');
       wrapper.appendChild(this.div1);
       wrapper.appendChild(this.div2);
+      if (this.pendingImage) {
+        var pending = this.pendingImage;
+        this.pendingImage = null;
+        setTimeout(() => this.showImage(pending), 0);
+      }
       return wrapper
     },
 
@@ -39,6 +44,10 @@ Module.register('MMM-SmugMugPhotos', {
     },
   
     showImage: function(payload) {
+      if (!this.div1 || !this.div2) {
+        this.pendingImage = payload;
+        return;
+      }
       console.log(`Showing image: ${JSON.stringify(payload)}`)
       if (this.config.transitionImages) {
         this.swapDivs();
