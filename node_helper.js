@@ -39,6 +39,8 @@ module.exports = NodeHelper.create({
     smugmugFetcher(config).then((items) => {
         self.tempItems = items
         self.finishedScan()
+    }).catch((err) => {
+        console.error(self.name + ' error scanning photos:', err)
     })
   },
 
