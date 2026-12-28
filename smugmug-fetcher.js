@@ -10,7 +10,8 @@ const findNode = async ({ nodeUri, nodeNames, oauth }) => {
         oauth,
         json: true
     })
-    const matches = children.Response.Node.reduce(async (acc, data) => {
+    const nodes = (children && children.Response && children.Response.Node) || []
+    const matches = nodes.reduce(async (acc, data) => {
         const accumulator = await acc
         if (nodeNames.includes(data.Name)) {
             return accumulator.concat([data])
@@ -28,18 +29,19 @@ const findNode = async ({ nodeUri, nodeNames, oauth }) => {
     return matches
 }
 
-const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist, oauth, imageSize }) => {
+const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist = [], oauth, imageSize }) => {
     const children = await request({
         url: `${baseUrl}${nodeUri}!children?count=${nodeMaxCount}&${nodeFilters}`,
         oauth,
         json: true
     })
-    const images = children.Response.Node.reduce(async (acc, data) => {
+    const nodes = (children && children.Response && children.Response.Node) || []
+    const images = nodes.reduce(async (acc, data) => {
         const accumulator = await acc
         if (nodeNamesBlacklist.includes(data.Name)) {
             console.log(`Excluding node: ${data.Name}`)
             return Promise.resolve(accumulator)
-        } else if (data.Type === 'Album') {
+        } else if (data.Type === 'Album' && data.Uris && data.Uris.Album) {
             console.log(`Getting images for album: ${data.Name}`)
             const images = await getImages({
                 albumUri: data.Uris.Album,
@@ -47,7 +49,7 @@ const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist, oauth, imageSize }
                 imageSize
             })
             return Promise.resolve(accumulator.concat(images))
-        } else {
+        } else if (data.HasChildren) {
             const images = await findAlbumImages({
                 nodeUri: data.Uri,
                 nodeNamesBlacklist,
@@ -55,6 +57,8 @@ const findAlbumImages = async ({ nodeUri, nodeNamesBlacklist, oauth, imageSize }
                 imageSize
             })
             return Promise.resolve(accumulator.concat(images))
+        } else {
+            return Promise.resolve(accumulator)
         }
     }, Promise.resolve([]))
     return images
@@ -66,8 +70,9 @@ const getImages = async ({ albumUri, oauth, imageSize }) => {
         oauth,
         json: true
     })
-    const images = albumImages.Response.AlbumImage.reduce((acc, data) => {
-        if (data.IsVideo) {
+    const albumImageList = (albumImages && albumImages.Response && albumImages.Response.AlbumImage) || []
+    const images = albumImageList.reduce((acc, data) => {
+        if (data.IsVideo || !data.ArchivedUri) {
             return acc
         } else {
             const fileExtensionSeparator = data.ArchivedUri.lastIndexOf('.')
@@ -114,15 +119,15 @@ const fetcher = async (config) => {
 
     const images = matchedNodes.reduce(async (acc, data) => {
         const accumulator = await acc
-        let images;
-        if (data.Type === 'Album') {
+        let images = []
+        if (data.Type === 'Album' && data.Uris && data.Uris.Album) {
             console.log(`Getting images for album: ${data.Name}`)
             images = await getImages({
                 albumUri: data.Uris.Album,
                 oauth,
                 imageSize: config.imageSize
             })
-        } else {
+        } else if (data.HasChildren) {
             images = await findAlbumImages({
                 nodeUri: data.Uri,
                 nodeNamesBlacklist: config.nodeNamesBlacklist,
